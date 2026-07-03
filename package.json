@@ -1,0 +1,19 @@
+{
+  "name": "hinge-api",
+  "version": "1.0.0",
+  "scripts": {
+    "start": "bun run index.ts",
+    "ai": "bun run index.ts",
+    "simple": "bun run simpleSendLikes.ts",
+    "manual": "bun run manualSendLike.ts",
+    "profile": "bun run getProfile.ts",
+    "token": "bun run getRatingToken.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^1.35.0",
+    "mime": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.0.6"
+  }
+}

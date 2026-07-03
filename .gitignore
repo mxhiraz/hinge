@@ -1,0 +1,13 @@
+# Secrets
+.env
+
+# Dependencies
+node_modules/
+
+# Generated output
+*.csv
+profile_*.txt
+rating_token_*.txt
+
+# OS
+.DS_Store
