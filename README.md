@@ -1,8 +1,15 @@
+
+
+
+
+
+
 # Hinge Auto-Liker
 
 Bot that sends likes (with comments) to Hinge profiles for you, and saves every
 profile — photos and videos included — to a spreadsheet.
 
+https://github.com/user-attachments/assets/bbbec08a-bbdf-46d3-857d-4253617ec886
 ---
 
 ## 📖 What's in this README
