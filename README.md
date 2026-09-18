@@ -2,11 +2,6 @@
 
 https://github.com/user-attachments/assets/538e3b8e-3412-4833-9e2a-119d460f9b27
 
-
-https://github.com/user-attachments/assets/6104ae6d-bb60-41d5-888e-dfce650b2ce0
-
-
-
 # Hinge Auto-Liker
 
 Bot that sends likes (with comments) to Hinge profiles for you, and saves every
