@@ -14,6 +14,7 @@ import { indexById, firstValue } from "./lib/normalize";
 import { HR } from "./lib/logger";
 import {
   fetchRatingTokenFromFeed,
+  fetchViewToken,
   findRatingTokenInCsv,
 } from "./lib/ratingToken";
 import type { FeedResponse } from "./types";
@@ -69,10 +70,18 @@ function formatData(
 async function getRatingToken(subjectId: string): Promise<void> {
   console.log(`\n🔄 Fetching data for subject ID: ${subjectId}...`);
 
-  const accounts = indexById(await hingeClient.getAccounts([subjectId]));
-  const content = indexById(await hingeClient.getAccountContent([subjectId]));
+  // Lookups need the feed's viewToken, else the API answers 412.
+  const viewToken = await fetchViewToken();
+  const accounts = viewToken
+    ? indexById(await hingeClient.getAccounts([subjectId], viewToken))
+    : {};
+  const content = viewToken
+    ? indexById(await hingeClient.getAccountContent([subjectId], viewToken))
+    : {};
   const accountData = accounts[subjectId] ?? firstValue(accounts);
   const contentData = content[subjectId] ?? firstValue(content);
+
+  if (!viewToken) console.log("⚠️  No viewToken from feed — skipping profile lookup");
 
   console.log(accountData ? "✅ Got account data" : "❌ No account data");
   console.log(contentData ? "✅ Got content data" : "❌ No content data");

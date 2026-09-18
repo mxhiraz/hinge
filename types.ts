@@ -10,6 +10,11 @@ export type FeedSubject = {
 export type Feed = {
   subjects?: FeedSubject[];
   hcmRunId?: string;
+  /**
+   * Required by /user/v3/public and /content/v2/public. Rotates on every feed
+   * fetch — always use the one from the response the ids came from.
+   */
+  viewToken?: string;
   [key: string]: any;
 };
 

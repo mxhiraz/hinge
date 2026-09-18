@@ -19,20 +19,22 @@ type FeedOptions = {
   playerId?: string;
 };
 
+// Mirrors the headers the iOS app sends. Sourced from config so the build /
+// device fingerprint always matches the credentials captured alongside it.
 const COMMON_HEADERS = {
   Host: "prod-api.hingeaws.net",
-  "User-Agent": "Hinge/11681 CFNetwork/3860.300.31 Darwin/25.2.0",
+  "User-Agent": config.device.userAgent,
   "X-Device-Model": "unknown",
   "X-App-Identifier": "co.hinge.mobile.ios",
-  "X-OS-Version": "26.2.1",
-  "X-Build-Number": "11681",
+  "X-OS-Version": config.device.osVersion,
+  "X-Build-Number": config.device.buildNumber,
   Connection: "keep-alive",
-  "X-App-Version": "9.119.1",
+  "X-App-Version": config.device.appVersion,
   "X-Device-Platform": "iOS",
   "Accept-Language": "en",
-  "X-Device-Region": "US",
+  "X-Device-Region": config.device.region,
   Accept: "*/*",
-  "X-Device-Model-Code": "iPhone17,3",
+  "X-Device-Model-Code": config.device.modelCode,
   "Content-Type": "application/json",
 } as const;
 
@@ -88,28 +90,39 @@ export class HingeApiClient {
       headers: this.buildHeaders(),
       body: JSON.stringify({
         activeToday: false,
-        newHere: false,
+        filterCircleMembers: false,
         playerId: this.config.playerId,
+        newHere: false,
         ...options,
       }),
     });
   }
 
-  /** GET /user/v3/public — public account records. */
-  getAccounts(ids: string[]) {
-    const query = encodeURIComponent(ids.join(","));
-    return this.request(`/user/v3/public?ids=${query}`, {
-      method: "GET",
+  /**
+   * POST /user/v3/public — public account records.
+   *
+   * Two things changed in app 10.4.0, both verified against a HAR capture:
+   * the endpoint stopped accepting `GET ?ids=` (`405 Allow: POST`), and it now
+   * requires the `viewToken` issued by the feed that produced these ids.
+   * Without it the server answers `412 Precondition Failed`.
+   *
+   * The token rotates on every feed fetch, so pass the one from the same
+   * `getFeed` response the ids came from.
+   */
+  getAccounts(ids: string[], viewToken: string) {
+    return this.request("/user/v3/public", {
+      method: "POST",
       headers: this.buildHeaders(),
+      body: JSON.stringify({ ids, viewToken }),
     });
   }
 
-  /** GET /content/v2/public — public account photos / videos. */
-  getAccountContent(ids: string[]) {
-    const query = encodeURIComponent(ids.join(","));
-    return this.request(`/content/v2/public?ids=${query}`, {
-      method: "GET",
+  /** POST /content/v2/public — public account photos / videos. Same contract. */
+  getAccountContent(ids: string[], viewToken: string) {
+    return this.request("/content/v2/public", {
+      method: "POST",
       headers: this.buildHeaders(),
+      body: JSON.stringify({ ids, viewToken }),
     });
   }
 }

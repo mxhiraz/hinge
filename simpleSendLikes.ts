@@ -5,14 +5,26 @@
  * then fetches the next feed until the target like count is reached. Every
  * profile — including its full list of image and video URLs — is logged to CSV.
  *
+ * Likes run through a small concurrent worker pool, each worker pausing a
+ * jittered delay between sends so the traffic isn't a burst.
+ *
  * Usage:
- *   bun run simpleSendLikes.ts [targetLikes]
+ *   bun run simpleSendLikes.ts [targetLikes] [delay] [concurrency]
+ *   bun run simpleSendLikes.ts 5000 30s 3
  */
 
 import { appendFileSync, existsSync } from "fs";
 import { config } from "./config";
 import { hingeClient } from "./hingeApi";
 import { sendLike } from "./lib/like";
+import { jitterBetween, pool, sleep } from "./lib/pool";
+import { createCommentPicker } from "./lib/comments";
+import {
+  describeDelay,
+  estimateRuntime,
+  parseRunArgs,
+  type RunArgs,
+} from "./lib/cli";
 import { indexById } from "./lib/normalize";
 import { banner } from "./lib/logger";
 import {
@@ -30,16 +42,6 @@ import {
 } from "./lib/csv";
 import type { FeedResponse } from "./types";
 
-const RANDOM_COMMENTS = [
-  "You know who u look like",
-  "love your vibe",
-  "cute",
-  "Let's rob a bank as our first date",
-  "sizzling",
-  "my vibe",
-  "sweet",
-];
-
 const FIXED_HEADERS = [
   "Subject ID",
   "Name",
@@ -51,9 +53,8 @@ const FIXED_HEADERS = [
   "Timestamp",
 ];
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const randomComment = () =>
-  RANDOM_COMMENTS[Math.floor(Math.random() * RANDOM_COMMENTS.length)];
+// Walks a shuffled pool from comments.json — no repeats until it's exhausted.
+const comments = createCommentPicker();
 
 type LikeRow = {
   subjectId: string;
@@ -95,8 +96,17 @@ function appendRow(csvFile: string, row: LikeRow, writeHeader: boolean): void {
   appendFileSync(csvFile, csvRow(cells) + "\n", "utf-8");
 }
 
-async function simpleSendLikes(targetLikes: number): Promise<void> {
-  banner("🚀 SIMPLE LIKE SENDER", [`   Target Likes: ${targetLikes}`]);
+async function simpleSendLikes(args: RunArgs): Promise<void> {
+  const { targetLikes, delay: delayRange, concurrency } = args;
+  const delay = jitterBetween(delayRange.minMs, delayRange.maxMs);
+
+  banner("🚀 SIMPLE LIKE SENDER", [
+    `   Target Likes: ${targetLikes}`,
+    `   Concurrency:  ${concurrency} worker${concurrency === 1 ? " (sequential)" : "s, staggered"}`,
+    `   Delay:        ${describeDelay(delayRange)} between sends`,
+    `   Comments:     ${comments.size} in rotation`,
+    `   Est. runtime: ${estimateRuntime(args)}`,
+  ]);
 
   const csvFile = `simple_likes_${new Date().toISOString().split("T")[0]}.csv`;
   let headersWritten = existsSync(csvFile) && fileHasHeaders(csvFile);
@@ -121,6 +131,14 @@ async function simpleSendLikes(targetLikes: number): Promise<void> {
         continue;
       }
 
+      // The lookup endpoints reject ids without the feed's viewToken (412).
+      const viewToken = feeds.find((f) => f.viewToken)?.viewToken;
+      if (!viewToken) {
+        console.log("⚠️  Feed returned no viewToken — cannot look up profiles.");
+        await sleep(5000);
+        continue;
+      }
+
       // Collect subjects that carry a rating token.
       const subjects = feeds.flatMap((feedItem) =>
         (feedItem.subjects ?? [])
@@ -138,20 +156,22 @@ async function simpleSendLikes(targetLikes: number): Promise<void> {
         continue;
       }
 
-      const subjectIds = subjects.map((s) => s.subjectId);
+      // Never claim more profiles than we still need likes for, so the pool
+      // cannot overshoot the target while requests are in flight.
+      const batch = subjects.slice(0, targetLikes - totalLikesSent);
+
+      const subjectIds = batch.map((s) => s.subjectId);
       console.log(`📋 Fetching account + content for ${subjectIds.length} profiles...`);
-      const accounts = indexById(await hingeClient.getAccounts(subjectIds));
-      const content = indexById(await hingeClient.getAccountContent(subjectIds));
+      const accounts = indexById(
+        await hingeClient.getAccounts(subjectIds, viewToken)
+      );
+      const content = indexById(
+        await hingeClient.getAccountContent(subjectIds, viewToken)
+      );
 
-      for (let i = 0; i < subjects.length; i++) {
-        if (totalLikesSent >= targetLikes) {
-          console.log("\n🎯 Target reached! Stopping...");
-          break;
-        }
-
-        const subject = subjects[i];
+      await pool(batch, concurrency, async (subject, i) => {
         console.log(
-          `\n[${i + 1}/${subjects.length}] Processing: ${subject.subjectId.substring(0, 20)}...`
+          `\n[${i + 1}/${batch.length}] Processing: ${subject.subjectId.substring(0, 20)}...`
         );
 
         const accountData = accounts[subject.subjectId];
@@ -178,10 +198,10 @@ async function simpleSendLikes(targetLikes: number): Promise<void> {
             !headersWritten
           );
           headersWritten = true;
-          continue;
+          return;
         }
 
-        const comment = randomComment();
+        const comment = comments.next();
         console.log(`  💌 Sending like with comment: "${comment}"`);
         const likeSent = await sendLike({
           subjectId: subject.subjectId,
@@ -215,9 +235,7 @@ async function simpleSendLikes(targetLikes: number): Promise<void> {
           totalLikesSent++;
           console.log(`  ✅ Like sent! (${totalLikesSent}/${targetLikes})`);
         }
-
-        await sleep(1000);
-      }
+      }, delay);
 
       if (totalLikesSent < targetLikes) {
         console.log("\n⏳ Waiting before fetching next feed...");
@@ -236,17 +254,15 @@ async function simpleSendLikes(targetLikes: number): Promise<void> {
   ]);
 }
 
-const targetLikes = process.argv[2]
-  ? parseInt(process.argv[2], 10)
-  : config.automation.targetTotalLikes;
-
-if (Number.isNaN(targetLikes) || targetLikes <= 0) {
-  console.error("Usage: bun run simpleSendLikes.ts [targetLikes]");
-  console.error("Example: bun run simpleSendLikes.ts 50");
+let runArgs: RunArgs;
+try {
+  runArgs = parseRunArgs(process.argv.slice(2), "simpleSendLikes.ts");
+} catch (error: any) {
+  console.error(error.message || error);
   process.exit(1);
 }
 
-simpleSendLikes(targetLikes)
+simpleSendLikes(runArgs)
   .then(() => {
     console.log("\n✨ Done!");
     process.exit(0);

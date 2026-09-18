@@ -25,6 +25,27 @@ export type FeedRatingToken = {
 
 const unquote = (value: string) => value.replace(/^"|"$/g, "").trim();
 
+/** Pull the viewToken out of a feed response. */
+export function viewTokenOf(feed: FeedResponse | undefined): string | undefined {
+  return (feed?.feeds ?? []).find((f) => f.viewToken)?.viewToken;
+}
+
+/**
+ * Fetch a viewToken from the live feed.
+ *
+ * /user/v3/public and /content/v2/public reject ids without one (412). The
+ * token is issued per feed fetch and scoped to that feed's recommendations, so
+ * looking up a subject that is NOT in your current feed may still fail — the
+ * one-off scripts accept that, the runners always use a matching pair.
+ */
+export async function fetchViewToken(): Promise<string | undefined> {
+  try {
+    return viewTokenOf((await hingeClient.getFeed()) as FeedResponse);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Search every CSV in the current directory for a subject's rating token. */
 export function findRatingTokenInCsv(subjectId: string): CsvRatingToken | null {
   for (const csvFile of listCsvFiles()) {

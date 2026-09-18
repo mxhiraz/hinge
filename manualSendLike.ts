@@ -21,7 +21,11 @@ import {
   extractFirstPhotoInfo,
   extractImageAndVideoUrls,
 } from "./lib/profile";
-import { fetchRatingTokenFromFeed, findRatingTokenInCsv } from "./lib/ratingToken";
+import {
+  fetchRatingTokenFromFeed,
+  fetchViewToken,
+  findRatingTokenInCsv,
+} from "./lib/ratingToken";
 
 const FALLBACK_COMMENTS = [
   "You know who u look like",
@@ -74,8 +78,17 @@ async function manualSendLike(
   }
 
   console.log(`\n🔄 Fetching profile data for ${subjectId}...`);
-  const accounts = indexById(await hingeClient.getAccounts([subjectId]));
-  const content = indexById(await hingeClient.getAccountContent([subjectId]));
+  // Lookups need the feed's viewToken, else the API answers 412.
+  const viewToken = await fetchViewToken();
+  if (!viewToken) {
+    console.error("❌ Could not get a viewToken from the feed. Is your login still valid?");
+    return;
+  }
+
+  const accounts = indexById(await hingeClient.getAccounts([subjectId], viewToken));
+  const content = indexById(
+    await hingeClient.getAccountContent([subjectId], viewToken)
+  );
   const accountData = accounts[subjectId] ?? firstValue(accounts);
   const contentData = content[subjectId] ?? firstValue(content);
 

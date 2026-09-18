@@ -10,6 +10,7 @@ import { writeFileSync } from "fs";
 import { join } from "path";
 import { hingeClient } from "./hingeApi";
 import { indexById, firstValue } from "./lib/normalize";
+import { fetchViewToken } from "./lib/ratingToken";
 import { HR } from "./lib/logger";
 import { extractBasicAccountFields, extractImageAndVideoUrls } from "./lib/profile";
 
@@ -62,8 +63,17 @@ function formatProfile(accountData: any, contentData: any): string {
 async function getProfileById(subjectId: string): Promise<void> {
   console.log(`\n🔄 Fetching profile data for subject ID: ${subjectId}...`);
 
-  const accounts = indexById(await hingeClient.getAccounts([subjectId]));
-  const content = indexById(await hingeClient.getAccountContent([subjectId]));
+  // Lookups need the feed's viewToken, else the API answers 412.
+  const viewToken = await fetchViewToken();
+  if (!viewToken) {
+    console.error("❌ Could not get a viewToken from the feed. Is your login still valid?");
+    process.exit(1);
+  }
+
+  const accounts = indexById(await hingeClient.getAccounts([subjectId], viewToken));
+  const content = indexById(
+    await hingeClient.getAccountContent([subjectId], viewToken)
+  );
   const accountData = accounts[subjectId] ?? firstValue(accounts);
   const contentData = content[subjectId] ?? firstValue(content);
 

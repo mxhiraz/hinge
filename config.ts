@@ -20,6 +20,20 @@ export const config = {
     playerId: requireEnv("HINGE_PLAYER_ID"),
   },
 
+  // Device / app fingerprint sent on every request. Must match the app build
+  // the credentials were captured from, or Hinge flags the mismatch.
+  device: {
+    userAgent: envStr(
+      "HINGE_USER_AGENT",
+      "Hinge/11695 CFNetwork/3860.600.12 Darwin/25.5.0"
+    ),
+    appVersion: envStr("HINGE_APP_VERSION", "10.4.0"),
+    buildNumber: envStr("HINGE_BUILD_NUMBER", "11695"),
+    osVersion: envStr("HINGE_OS_VERSION", "26.5"),
+    modelCode: envStr("HINGE_DEVICE_MODEL_CODE", "iPhone17,1"),
+    region: envStr("HINGE_DEVICE_REGION", "US"),
+  },
+
   // Gemini API keys — comma-separated list, rotated to dodge rate limits.
   // Only required by the AI runners (index.ts, manualSendLike.ts).
   gemini: {
@@ -46,6 +60,15 @@ export const config = {
   automation: {
     targetTotalLikes: envInt("TARGET_TOTAL_LIKES", 200),
     apiKeyRotationInterval: envInt("API_KEY_ROTATION_INTERVAL", 10),
-    feedFetchDelay: envInt("FEED_FETCH_DELAY", 2000),
+    feedFetchDelay: envInt("FEED_FETCH_DELAY", 4000),
+
+    // Pacing. `likeDelay` is a range ("15-20s") or a single value ("30s",
+    // applied ±15%); either way a 10s floor is enforced in lib/cli.ts.
+    // Concurrency defaults to 1 — sequential sends, no bursts. Raising it
+    // staggers worker starts, but more parallelism still means more requests
+    // per minute, which is the thing that gets noticed.
+    // Both are overridable on the CLI:  bun run simple 5000 15-20s
+    likeConcurrency: envInt("LIKE_CONCURRENCY", 1),
+    likeDelay: envStr("LIKE_DELAY", "15-20s"),
   },
 };

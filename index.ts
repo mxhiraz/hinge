@@ -8,7 +8,12 @@
  * is logged to CSV.
  *
  * Usage:
- *   bun run index.ts
+ *   bun run index.ts [targetLikes] [delay] [concurrency]
+ *   bun run index.ts 500 30s
+ *
+ * `delay` is the pause between profiles (±15% jitter). AI analysis is still
+ * sequential — Gemini rate limits, not Hinge, are the bottleneck here — so
+ * `concurrency` is accepted for symmetry but only paces the like sends.
  */
 
 import { appendFileSync, existsSync } from "fs";
@@ -16,6 +21,8 @@ import { AIAnalyzer } from "./aiAnalyzer";
 import { config } from "./config";
 import { hingeClient } from "./hingeApi";
 import { sendLike } from "./lib/like";
+import { jitterBetween, sleep } from "./lib/pool";
+import { describeDelay, parseRunArgs, type RunArgs } from "./lib/cli";
 import { indexById } from "./lib/normalize";
 import { banner } from "./lib/logger";
 import {
@@ -53,8 +60,6 @@ const FALLBACK_COMMENTS = [
   "you're stunning",
   "so cute",
 ];
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type PlayerRow = {
   subjectId: string;
@@ -133,13 +138,21 @@ class KeyRotator {
 async function processFeedBatch(
   csvFile: string,
   headersWritten: { value: boolean },
-  rotator: KeyRotator
+  rotator: KeyRotator,
+  delay: () => number
 ): Promise<number> {
   console.log("🔄 Fetching Hinge feed...");
   const feed = (await hingeClient.getFeed({ activeToday: true })) as FeedResponse;
   const feeds = feed.feeds ?? [];
   if (feeds.length === 0) {
     console.log("⚠️  No feeds found in response");
+    return 0;
+  }
+
+  // The lookup endpoints reject ids without the feed's viewToken (412).
+  const viewToken = feeds.find((f) => f.viewToken)?.viewToken;
+  if (!viewToken) {
+    console.log("⚠️  Feed returned no viewToken — cannot look up profiles.");
     return 0;
   }
 
@@ -157,8 +170,10 @@ async function processFeedBatch(
 
   const subjectIds = subjects.map((s) => s.subjectId);
   console.log("🔄 Fetching account + content data...");
-  const accounts = indexById(await hingeClient.getAccounts(subjectIds));
-  const content = indexById(await hingeClient.getAccountContent(subjectIds));
+  const accounts = indexById(await hingeClient.getAccounts(subjectIds, viewToken));
+  const content = indexById(
+    await hingeClient.getAccountContent(subjectIds, viewToken)
+  );
 
   let likesSent = 0;
 
@@ -228,12 +243,17 @@ async function processFeedBatch(
     );
     headersWritten.value = true;
     console.log("   💾 Profile logged to CSV");
+
+    // Pace the next profile so likes don't go out back-to-back.
+    if (i < subjects.length - 1) await sleep(delay());
   }
 
   return likesSent;
 }
 
-async function run(targetTotalLikes = config.automation.targetTotalLikes) {
+async function run(args: RunArgs) {
+  const { targetLikes: targetTotalLikes, delay: delayRange } = args;
+  const delay = jitterBetween(delayRange.minMs, delayRange.maxMs);
   const keys = config.gemini.apiKeys;
   if (keys.length === 0) {
     throw new Error(
@@ -247,6 +267,7 @@ async function run(targetTotalLikes = config.automation.targetTotalLikes) {
 
   banner("🤖 AI LIKE SENDER", [
     `   Target Likes: ${targetTotalLikes}`,
+    `   Delay:        ${describeDelay(delayRange)} between profiles`,
     `   Gemini keys: ${keys.length} (rotate every ${config.automation.apiKeyRotationInterval} profiles)`,
   ]);
 
@@ -260,7 +281,12 @@ async function run(targetTotalLikes = config.automation.targetTotalLikes) {
     );
 
     try {
-      const batchLikes = await processFeedBatch(csvFile, headersWritten, rotator);
+      const batchLikes = await processFeedBatch(
+        csvFile,
+        headersWritten,
+        rotator,
+        delay
+      );
       totalLikesSent += batchLikes;
       console.log(
         `\n📊 Batch: ${batchLikes} likes. Total: ${totalLikesSent}/${targetTotalLikes}`
@@ -282,7 +308,15 @@ async function run(targetTotalLikes = config.automation.targetTotalLikes) {
   ]);
 }
 
-run()
+let runArgs: RunArgs;
+try {
+  runArgs = parseRunArgs(process.argv.slice(2), "index.ts");
+} catch (error: any) {
+  console.error(error.message || error);
+  process.exit(1);
+}
+
+run(runArgs)
   .then(() => process.exit(0))
   .catch((error) => {
     console.error("\n❌ Fatal error:", error);
